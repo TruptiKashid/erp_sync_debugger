@@ -1,0 +1,16 @@
+# ERP Sync Debugger - Development Environment Configuration
+
+http:
+  port: "8085"
+
+# PostgreSQL Database Configuration (ecommerce_dev schema)
+# Update these values with your actual development database connection
+db:
+  host: "your-postgres-host.example.com"
+  port: "5432"
+  name: "ecommerce"
+  user: "mule_app_user"
+
+# Logging
+logging:
+  level: "INFO"

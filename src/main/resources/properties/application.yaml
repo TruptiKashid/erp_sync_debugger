@@ -1,0 +1,19 @@
+# ERP Sync Debugger - Application Properties
+# These are common properties shared across all environments
+
+app:
+  name: "erp-sync-debugger"
+  version: "1.0.0"
+  description: "Debug tool for ERP sync events from PostgreSQL logs"
+
+# Stemco ERP Sync Project Reference
+reference:
+  project: "stemco-erpsync-prc-env"
+  basePath: "src/main/mule/"
+  dwlPath: "src/main/resources/dwl/"
+  keyFiles:
+    - "salesforce-sync.xml"
+    - "netsuite-impl.xml"
+    - "data-fetch.xml"
+    - "implementation.xml"
+    - "schedulers.xml"

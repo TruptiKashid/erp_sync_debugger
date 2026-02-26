@@ -1,0 +1,357 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns:http="http://www.mulesoft.org/schema/mule/http" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+
+	<!-- ==========================================
+		 INTERFACE LAYER
+		 Each endpoint has its own flow with
+		 method + path configured on the listener
+		 ========================================== -->
+
+	<!-- CORS Preflight Handler (OPTIONS for all /api paths) -->
+	<flow name="cors-preflight-flow" doc:id="cors-preflight-flow">
+		<http:listener doc:name="OPTIONS /api/*" doc:id="cors-listener" config-ref="HTTP_Listener_Config" path="/api/*" allowedMethods="OPTIONS">
+			<http:response statusCode="#[200]">
+				<http:headers>
+					<![CDATA[#[{
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:response>
+		</http:listener>
+		<ee:transform doc:name="Empty Response" doc:id="cors-preflight-transform">
+			<ee:message>
+				<ee:set-payload>
+					<![CDATA[%dw 2.0
+output application/json
+---
+{}]]>
+				</ee:set-payload>
+			</ee:message>
+		</ee:transform>
+	</flow>
+
+	<!-- POST /api/debug - Debug Sync Events -->
+	<flow name="debug-sync-events-flow" doc:id="debug-flow">
+		<http:listener doc:name="POST /api/debug" doc:id="debug-listener" config-ref="HTTP_Listener_Config" path="/api/debug" allowedMethods="POST">
+			<http:response statusCode="#[vars.httpStatus default 200]">
+				<http:headers>
+					<![CDATA[#[vars.outboundHeaders default {
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:response>
+			<http:error-response statusCode="#[vars.httpStatus default 500]">
+				<http:body>
+					<![CDATA[#[payload]]]>
+				</http:body>
+				<http:headers>
+					<![CDATA[#[{
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:error-response>
+		</http:listener>
+		<flow-ref doc:name="Debug Sync Events" doc:id="debug-flow-ref" name="debug-sync-events-impl-flow" />
+		<error-handler ref="global-error-handler" />
+	</flow>
+
+	<!-- GET /api/dashboard - Dashboard Metrics -->
+	<flow name="dashboard-metrics-flow" doc:id="dashboard-flow">
+		<http:listener doc:name="GET /api/dashboard" doc:id="dashboard-listener" config-ref="HTTP_Listener_Config" path="/api/dashboard" allowedMethods="GET">
+			<http:response statusCode="#[vars.httpStatus default 200]">
+				<http:headers>
+					<![CDATA[#[vars.outboundHeaders default {
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:response>
+			<http:error-response statusCode="#[vars.httpStatus default 500]">
+				<http:body>
+					<![CDATA[#[payload]]]>
+				</http:body>
+				<http:headers>
+					<![CDATA[#[{
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:error-response>
+		</http:listener>
+		<flow-ref doc:name="Dashboard Metrics" doc:id="dashboard-flow-ref" name="dashboard-metrics-impl-flow" />
+		<error-handler ref="global-error-handler" />
+	</flow>
+
+	<!-- GET /api/recent-errors - Recent Errors -->
+	<flow name="recent-errors-flow" doc:id="recent-errors-flow">
+		<http:listener doc:name="GET /api/recent-errors" doc:id="recent-errors-listener" config-ref="HTTP_Listener_Config" path="/api/recent-errors" allowedMethods="GET">
+			<http:response statusCode="#[vars.httpStatus default 200]">
+				<http:headers>
+					<![CDATA[#[vars.outboundHeaders default {
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:response>
+			<http:error-response statusCode="#[vars.httpStatus default 500]">
+				<http:body>
+					<![CDATA[#[payload]]]>
+				</http:body>
+				<http:headers>
+					<![CDATA[#[{
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:error-response>
+		</http:listener>
+		<flow-ref doc:name="Recent Errors" doc:id="recent-errors-flow-ref" name="recent-errors-impl-flow" />
+		<error-handler ref="global-error-handler" />
+	</flow>
+
+	<!-- POST /api/timeline - Correlation Timeline -->
+	<flow name="correlation-timeline-flow" doc:id="timeline-flow">
+		<http:listener doc:name="POST /api/timeline" doc:id="timeline-listener" config-ref="HTTP_Listener_Config" path="/api/timeline" allowedMethods="POST">
+			<http:response statusCode="#[vars.httpStatus default 200]">
+				<http:headers>
+					<![CDATA[#[vars.outboundHeaders default {
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:response>
+			<http:error-response statusCode="#[vars.httpStatus default 500]">
+				<http:body>
+					<![CDATA[#[payload]]]>
+				</http:body>
+				<http:headers>
+					<![CDATA[#[{
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:error-response>
+		</http:listener>
+		<flow-ref doc:name="Correlation Timeline" doc:id="timeline-flow-ref" name="correlation-timeline-impl-flow" />
+		<error-handler ref="global-error-handler" />
+	</flow>
+
+	<!-- GET /api/error-aggregation - Error Aggregation -->
+	<flow name="error-aggregation-flow" doc:id="error-agg-flow">
+		<http:listener doc:name="GET /api/error-aggregation" doc:id="error-agg-listener" config-ref="HTTP_Listener_Config" path="/api/error-aggregation" allowedMethods="GET">
+			<http:response statusCode="#[vars.httpStatus default 200]">
+				<http:headers>
+					<![CDATA[#[vars.outboundHeaders default {
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:response>
+			<http:error-response statusCode="#[vars.httpStatus default 500]">
+				<http:body>
+					<![CDATA[#[payload]]]>
+				</http:body>
+				<http:headers>
+					<![CDATA[#[{
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:error-response>
+		</http:listener>
+		<flow-ref doc:name="Error Aggregation" doc:id="error-agg-flow-ref" name="error-aggregation-impl-flow" />
+		<error-handler ref="global-error-handler" />
+	</flow>
+
+	<!-- GET /api/business-units - Business Units -->
+	<flow name="business-units-flow" doc:id="bu-flow">
+		<http:listener doc:name="GET /api/business-units" doc:id="bu-listener" config-ref="HTTP_Listener_Config" path="/api/business-units" allowedMethods="GET">
+			<http:response statusCode="#[vars.httpStatus default 200]">
+				<http:headers>
+					<![CDATA[#[vars.outboundHeaders default {
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:response>
+			<http:error-response statusCode="#[vars.httpStatus default 500]">
+				<http:body>
+					<![CDATA[#[payload]]]>
+				</http:body>
+				<http:headers>
+					<![CDATA[#[{
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:error-response>
+		</http:listener>
+		<flow-ref doc:name="Business Units" doc:id="bu-flow-ref" name="business-units-impl-flow" />
+		<error-handler ref="global-error-handler" />
+	</flow>
+
+	<!-- GET /api/flow-performance - Flow Performance -->
+	<flow name="flow-performance-flow" doc:id="flow-perf-flow">
+		<http:listener doc:name="GET /api/flow-performance" doc:id="flow-perf-listener" config-ref="HTTP_Listener_Config" path="/api/flow-performance" allowedMethods="GET">
+			<http:response statusCode="#[vars.httpStatus default 200]">
+				<http:headers>
+					<![CDATA[#[vars.outboundHeaders default {
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:response>
+			<http:error-response statusCode="#[vars.httpStatus default 500]">
+				<http:body>
+					<![CDATA[#[payload]]]>
+				</http:body>
+				<http:headers>
+					<![CDATA[#[{
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:error-response>
+		</http:listener>
+		<flow-ref doc:name="Flow Performance" doc:id="flow-perf-flow-ref" name="flow-performance-impl-flow" />
+		<error-handler ref="global-error-handler" />
+	</flow>
+
+	<!-- POST /api/export - Export Data -->
+	<flow name="export-data-flow" doc:id="export-flow">
+		<http:listener doc:name="POST /api/export" doc:id="export-listener" config-ref="HTTP_Listener_Config" path="/api/export" allowedMethods="POST">
+			<http:response statusCode="#[vars.httpStatus default 200]">
+				<http:headers>
+					<![CDATA[#[vars.outboundHeaders default {
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:response>
+			<http:error-response statusCode="#[vars.httpStatus default 500]">
+				<http:body>
+					<![CDATA[#[payload]]]>
+				</http:body>
+				<http:headers>
+					<![CDATA[#[{
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:error-response>
+		</http:listener>
+		<flow-ref doc:name="Export Data" doc:id="export-flow-ref" name="export-data-impl-flow" />
+		<error-handler ref="global-error-handler" />
+	</flow>
+
+	<!-- GET /api/health - Health Check -->
+	<flow name="health-check-flow" doc:id="health-flow">
+		<http:listener doc:name="GET /api/health" doc:id="health-listener" config-ref="HTTP_Listener_Config" path="/api/health" allowedMethods="GET">
+			<http:response statusCode="#[vars.httpStatus default 200]">
+				<http:headers>
+					<![CDATA[#[vars.outboundHeaders default {
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:response>
+			<http:error-response statusCode="#[vars.httpStatus default 500]">
+				<http:body>
+					<![CDATA[#[payload]]]>
+				</http:body>
+				<http:headers>
+					<![CDATA[#[{
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:error-response>
+		</http:listener>
+		<flow-ref doc:name="Health Check" doc:id="health-flow-ref" name="health-check-impl-flow" />
+		<error-handler ref="global-error-handler" />
+	</flow>
+
+	<!-- GET /api/ui - Legacy Web UI -->
+	<flow name="serve-ui-flow" doc:id="ui-flow">
+		<http:listener doc:name="GET /api/ui" doc:id="ui-listener" config-ref="HTTP_Listener_Config" path="/api/ui" allowedMethods="GET">
+			<http:response statusCode="#[vars.httpStatus default 200]">
+				<http:headers>
+					<![CDATA[#[vars.outboundHeaders default {
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:response>
+			<http:error-response statusCode="#[vars.httpStatus default 500]">
+				<http:body>
+					<![CDATA[#[payload]]]>
+				</http:body>
+				<http:headers>
+					<![CDATA[#[{
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:error-response>
+		</http:listener>
+		<flow-ref doc:name="Serve UI" doc:id="ui-flow-ref" name="serve-ui-impl-flow" />
+		<error-handler ref="global-error-handler" />
+	</flow>
+
+	<!-- GET /api/ - Root redirect to UI -->
+	<flow name="serve-ui-root-flow" doc:id="ui-root-flow">
+		<http:listener doc:name="GET /api/" doc:id="ui-root-listener" config-ref="HTTP_Listener_Config" path="/api/" allowedMethods="GET">
+			<http:response statusCode="#[vars.httpStatus default 200]">
+				<http:headers>
+					<![CDATA[#[vars.outboundHeaders default {
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:response>
+			<http:error-response statusCode="#[vars.httpStatus default 500]">
+				<http:body>
+					<![CDATA[#[payload]]]>
+				</http:body>
+				<http:headers>
+					<![CDATA[#[{
+	"Access-Control-Allow-Origin": "*",
+	"Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+	"Access-Control-Allow-Headers": "Content-Type, Authorization"
+}]]]>
+				</http:headers>
+			</http:error-response>
+		</http:listener>
+		<flow-ref doc:name="Serve UI" doc:id="ui-root-flow-ref" name="serve-ui-impl-flow" />
+		<error-handler ref="global-error-handler" />
+	</flow>
+
+</mule>

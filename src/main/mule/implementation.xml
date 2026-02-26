@@ -1,0 +1,933 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns:db="http://www.mulesoft.org/schema/mule/db" xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+		http://www.mulesoft.org/schema/mule/db http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd">
+
+	<!-- ==========================================
+		 IMPLEMENTATION LAYER
+		 Business Logic Flows
+		 ========================================== -->
+
+	<!-- Health Check Implementation -->
+	<sub-flow name="health-check-impl-flow" doc:id="health-impl">
+		<ee:transform doc:name="Health Check Response" doc:id="health-transform">
+			<ee:message>
+				<ee:set-payload>
+					<![CDATA[%dw 2.0
+output application/json
+---
+{
+	status: "UP",
+	timestamp: now(),
+	appName: app.name,
+	version: "1.0.0"
+}]]>
+				</ee:set-payload>
+			</ee:message>
+		</ee:transform>
+	</sub-flow>
+
+	<!-- Not Found Implementation -->
+	<sub-flow name="not-found-impl-flow" doc:id="not-found-impl">
+		<ee:transform doc:name="Not Found Response" doc:id="not-found-transform">
+			<ee:message>
+				<ee:set-payload>
+					<![CDATA[%dw 2.0
+output application/json
+---
+{
+	error: "Not Found",
+	message: "Resource not found: " ++ attributes.requestPath,
+	availableEndpoints: [
+		"POST /api/debug - Debug sync events",
+		"GET /api/health - Health check",
+		"GET /api/ui - Web interface"
+	]
+}]]>
+				</ee:set-payload>
+			</ee:message>
+			<ee:variables>
+				<ee:set-variable variableName="httpStatus">
+					<![CDATA[404]]>
+				</ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+	</sub-flow>
+
+	<!-- Debug Sync Events - Main Implementation -->
+	<sub-flow name="debug-sync-events-impl-flow" doc:id="debug-impl">
+		<logger level="INFO" doc:name="Log Request" doc:id="log-request" message="Debug request received - correlationId: #[correlationId]" />
+
+		<!-- Parse and validate input -->
+		<ee:transform doc:name="Parse Input" doc:id="parse-input">
+			<ee:message>
+				<ee:set-payload>
+					<![CDATA[%dw 2.0
+output application/json
+---
+payload]]>
+				</ee:set-payload>
+			</ee:message>
+			<ee:variables>
+				<ee:set-variable variableName="searchId">
+					<![CDATA[%dw 2.0
+output application/java
+---
+payload.id default ""]]>
+				</ee:set-variable>
+				<ee:set-variable variableName="sfType">
+					<![CDATA[%dw 2.0
+output application/java
+---
+payload.sf_type default null]]>
+				</ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+
+		<!-- Validate input -->
+		<choice doc:name="Validate Input" doc:id="validate-choice">
+			<when expression="#[isEmpty(vars.searchId)]">
+				<ee:transform doc:name="Validation Error" doc:id="validation-error">
+					<ee:message>
+						<ee:set-payload>
+							<![CDATA[%dw 2.0
+output application/json
+---
+{
+	error: "VALIDATION_ERROR",
+	message: "Field 'id' is required. Provide a salesforce_id, external_id, or correlation_id to search.",
+	timestamp: now()
+}]]>
+						</ee:set-payload>
+					</ee:message>
+					<ee:variables>
+						<ee:set-variable variableName="httpStatus">
+							<![CDATA[400]]>
+						</ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+			</when>
+			<otherwise>
+				<!-- Query PostgreSQL for sync events -->
+				<flow-ref doc:name="Query Sync Events" doc:id="query-flow-ref" name="query-sync-events-sub-flow" />
+			</otherwise>
+		</choice>
+	</sub-flow>
+
+	<!-- Query Sync Events from PostgreSQL -->
+	<sub-flow name="query-sync-events-sub-flow" doc:id="query-sub-flow">
+		<try doc:name="Try Database Query" doc:id="try-db-query">
+			<db:select doc:name="Select Sync Events" doc:id="db-select" config-ref="PostgreSQL_Database_Config">
+				<db:sql>
+					<![CDATA[
+SELECT 
+	id,
+	business_unit,
+	correlation_id,
+	sf_type,
+	sf_id,
+	external_id,
+	created,
+	payload,
+	message,
+	operation,
+	api_name,
+	flow_name,
+	datetime
+FROM ecommerce_test.erp_sync_events 
+WHERE (
+	sf_id = :searchId 
+	OR external_id = :searchId 
+	OR correlation_id = :searchId
+	OR (payload IS NOT NULL AND payload::text ILIKE '%' || :searchId || '%')
+)
+AND (sf_type::text = :sfType OR :sfType::text IS NULL OR :sfType::text = '')
+ORDER BY datetime DESC 
+LIMIT 20
+				]]>
+				</db:sql>
+				<db:input-parameters>
+					<![CDATA[#[{
+	searchId: vars.searchId,
+	sfType: vars.sfType
+}]]]>
+				</db:input-parameters>
+			</db:select>
+
+			<!-- Process and analyze results -->
+			<flow-ref doc:name="Analyze Results" doc:id="analyze-flow-ref" name="analyze-sync-events-sub-flow" />
+
+			<error-handler>
+				<on-error-propagate type="DB:CONNECTIVITY" enableNotifications="true" logException="true">
+					<ee:transform doc:name="DB Connection Error" doc:id="db-conn-error">
+						<ee:message>
+							<ee:set-payload>
+								<![CDATA[%dw 2.0
+output application/json
+---
+{
+	error: "DATABASE_CONNECTION_ERROR",
+	message: "Unable to connect to PostgreSQL database. Please check database configuration.",
+	details: error.description,
+	timestamp: now()
+}]]>
+							</ee:set-payload>
+						</ee:message>
+						<ee:variables>
+							<ee:set-variable variableName="httpStatus">
+								<![CDATA[503]]>
+							</ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+				</on-error-propagate>
+				<on-error-propagate type="DB:QUERY_EXECUTION" enableNotifications="true" logException="true">
+					<ee:transform doc:name="DB Query Error" doc:id="db-query-error">
+						<ee:message>
+							<ee:set-payload>
+								<![CDATA[%dw 2.0
+output application/json
+---
+{
+	error: "DATABASE_QUERY_ERROR",
+	message: "Error executing database query.",
+	details: error.description,
+	timestamp: now()
+}]]>
+							</ee:set-payload>
+						</ee:message>
+						<ee:variables>
+							<ee:set-variable variableName="httpStatus">
+								<![CDATA[500]]>
+							</ee:set-variable>
+						</ee:variables>
+					</ee:transform>
+				</on-error-propagate>
+			</error-handler>
+		</try>
+	</sub-flow>
+
+	<!-- Analyze Sync Events and Suggest Fixes -->
+	<sub-flow name="analyze-sync-events-sub-flow" doc:id="analyze-sub-flow">
+		<ee:transform doc:name="Analyze and Build Response" doc:id="analyze-transform">
+			<ee:message>
+				<ee:set-payload>
+					<![CDATA[%dw 2.0
+output application/json
+
+// Flow location mapping based on sf_type
+var flowMappings = {
+	"Product2": {
+		file: "salesforce-sync.xml",
+		flow: "processChanges",
+		description: "Product sync processing - handles Product2 upserts to Salesforce B2B Commerce"
+	},
+	"PricebookEntry": {
+		file: "salesforce-sync.xml",
+		flow: "processItems",
+		description: "Pricebook entry sync - handles standard and custom pricing"
+	},
+	"PricebookEntryAdjustment": {
+		file: "salesforce-sync.xml",
+		flow: "processItems",
+		description: "Price adjustment processing for price tiers"
+	},
+	"PriceAdjustmentSchedule": {
+		file: "salesforce-sync.xml",
+		flow: "processItems",
+		description: "Price adjustment schedule management"
+	},
+	"PriceAdjustmentTier": {
+		file: "salesforce-sync.xml",
+		flow: "processItems",
+		description: "Price tier adjustments for volume pricing"
+	},
+	"CommerceEntitlementProduct": {
+		file: "salesforce-sync.xml",
+		flow: "processItems",
+		description: "Commerce entitlement product assignments per buyer group"
+	},
+	"Account": {
+		file: "salesforce-sync.xml",
+		flow: "processChanges",
+		description: "Account sync from NetSuite to Salesforce"
+	},
+	"Contact": {
+		file: "salesforce-sync.xml",
+		flow: "processChanges",
+		description: "Contact sync processing"
+	},
+	"Order": {
+		file: "netsuite-impl.xml",
+		flow: "netsuiteOrdersInsertFlow",
+		description: "Order integration from Salesforce to NetSuite"
+	},
+	"NetsuiteOrder": {
+		file: "netsuite-impl.xml",
+		flow: "netsuiteOrdersInsertFlow",
+		description: "NetSuite order creation processing"
+	},
+	"BuyerGroup": {
+		file: "salesforce-sync.xml",
+		flow: "processChanges",
+		description: "Buyer group management for B2B Commerce"
+	},
+	"BuyerGroupMember": {
+		file: "salesforce-sync.xml",
+		flow: "processChanges",
+		description: "Buyer group membership assignments"
+	},
+	"CommerceEntitlementPolicy": {
+		file: "salesforce-sync.xml",
+		flow: "processChanges",
+		description: "Entitlement policy management"
+	},
+	"ProductMedia": {
+		file: "salesforce-sync.xml",
+		flow: "processChanges",
+		description: "Product media/image sync"
+	},
+	"ProductCatalog": {
+		file: "salesforce-sync.xml",
+		flow: "processChanges",
+		description: "Product catalog structure sync"
+	},
+	"ProductCategory": {
+		file: "salesforce-sync.xml",
+		flow: "processChanges",
+		description: "Product category hierarchy sync"
+	},
+	"ProductCategoryProduct": {
+		file: "salesforce-sync.xml",
+		flow: "processChanges",
+		description: "Product to category assignments"
+	}
+}
+
+// Analyze errors
+var errorRecords = payload filter (contains($.operation, "ERROR") or contains($.message, "error") or contains($.message,"Error"))
+var hasErrors = sizeOf(errorRecords) > 0
+
+// Get unique sf_types from results
+var sfTypes = (payload map $.sf_type) distinctBy $ filter $ != null
+
+// Build fix suggestions for each sf_type
+var fixSuggestions = sfTypes map ((sfType) -> {
+	sfType: sfType,
+	location: flowMappings[sfType] default {
+		file: "Unknown - check salesforce-sync.xml or lookup-impl.xml",
+		flow: "Unknown",
+		description: "No direct mapping found. Search for '" ++ (sfType default "unknown") ++ "' in the codebase"
+	},
+	relatedErrors: (errorRecords filter $.sf_type == sfType) map {
+		message: $.message,
+		operation: $.operation,
+		externalId: $.external_id,
+		flowName: $.flow_name,
+		timestamp: $.datetime
+	}
+})
+
+// Common error patterns and suggested fixes
+var errorPatterns = {
+	"DUPLICATE_VALUE": {
+		cause: "Attempting to insert a record that already exists",
+		fix: "Check if record exists before upsert, or use external_id for upsert operations",
+		file: "Check the upsert logic in the processItems or processChanges flow"
+	},
+	"REQUIRED_FIELD_MISSING": {
+		cause: "Missing required field in the Salesforce object",
+		fix: "Ensure all required fields are mapped in the DataWeave transformation",
+		file: "Check dwl files in src/main/resources/dwl/ folder"
+	},
+	"INVALID_CROSS_REFERENCE_KEY": {
+		cause: "Referenced record (like Account or Pricebook) does not exist",
+		fix: "Ensure parent records are synced before child records",
+		file: "Check sync order in schedulers.xml and the respective sync flow"
+	},
+	"FIELD_INTEGRITY_EXCEPTION": {
+		cause: "Field value violates integrity constraints",
+		fix: "Validate data before upserting, check for null values or invalid formats",
+		file: "Add validation in DataWeave transformation"
+	},
+	"NETSUITE_ERROR": {
+		cause: "Error in NetSuite integration",
+		fix: "Check NetSuite record validation, required fields, and data format",
+		file: "netsuite-impl.xml - netsuiteOrdersInsertFlow error handler"
+	},
+	"STRING_TOO_LONG": {
+		cause: "Field value exceeds maximum length",
+		fix: "Truncate or validate field lengths in DataWeave transformation",
+		file: "Check field mappings in dwl transformation files"
+	}
+}
+
+// Match error patterns
+var matchedPatterns = errorRecords flatMap ((err) -> 
+	(keysOf(errorPatterns) filter (err.message contains $)) map ((pattern) -> {
+		pattern: pattern,
+		errorMessage: err.message,
+		suggestion: errorPatterns[pattern]
+	})
+)
+
+---
+{
+	searchCriteria: {
+		id: vars.searchId,
+		sfType: vars.sfType
+	},
+	summary: {
+		totalRecordsFound: sizeOf(payload),
+		errorRecordsFound: sizeOf(errorRecords),
+		sfTypesFound: sfTypes,
+		hasErrors: hasErrors
+	},
+	latestRecord: if (sizeOf(payload) > 0) {
+		id: payload[0].id,
+		correlationId: payload[0].correlation_id,
+		sfType: payload[0].sf_type,
+		sfId: payload[0].sf_id,
+		externalId: payload[0].external_id,
+		operation: payload[0].operation,
+		message: payload[0].message,
+		flowName: payload[0].flow_name,
+		apiName: payload[0].api_name,
+		timestamp: payload[0].datetime,
+		payload: payload[0].payload
+	} else null,
+	analysis: {
+		fixSuggestions: fixSuggestions,
+		matchedErrorPatterns: matchedPatterns,
+		canBeFixed: if (hasErrors) (
+			if (sizeOf(matchedPatterns) > 0) 
+				"YES - See suggestions below"
+			else 
+				"MAYBE - Manual investigation required"
+		) else "N/A - No errors found"
+	},
+	allRecords: payload map {
+		id: $.id,
+		correlationId: $.correlation_id,
+		sfType: $.sf_type,
+		sfId: $.sf_id,
+		externalId: $.external_id,
+		operation: $.operation,
+		message: $.message,
+		flowName: $.flow_name,
+		timestamp: $.datetime
+	},
+	projectInfo: {
+		project: "stemco-erpsync-prc-env",
+		basePath: "src/main/mule/",
+		keyFiles: [
+			"salesforce-sync.xml - Main sync logic",
+			"netsuite-impl.xml - NetSuite order integration",
+			"data-fetch.xml - Data extraction from sources",
+			"implementation.xml - Shared flows",
+			"schedulers.xml - Scheduled sync jobs"
+		],
+		dwlPath: "src/main/resources/dwl/"
+	}
+}]]>
+				</ee:set-payload>
+			</ee:message>
+		</ee:transform>
+
+		<!-- Check for empty results -->
+		<choice doc:name="Check Results" doc:id="check-results">
+			<when expression="#[payload.summary.totalRecordsFound == 0]">
+				<ee:transform doc:name="No Results Response" doc:id="no-results-transform">
+					<ee:message>
+						<ee:set-payload>
+							<![CDATA[%dw 2.0
+output application/json
+---
+{
+	searchCriteria: payload.searchCriteria,
+	message: "No records found matching the search criteria",
+	suggestions: [
+		"Verify the ID is correct (salesforce_id, external_id, or correlation_id)",
+		"Check if the sf_type filter is too restrictive",
+		"The record may not have been synced yet",
+		"Try searching with just the ID without sf_type filter"
+	],
+	timestamp: now()
+}]]>
+						</ee:set-payload>
+					</ee:message>
+					<ee:variables>
+						<ee:set-variable variableName="httpStatus">
+							<![CDATA[404]]>
+						</ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+			</when>
+		</choice>
+	</sub-flow>
+
+	<!-- Dashboard Metrics Implementation -->
+	<sub-flow name="dashboard-metrics-impl-flow" doc:id="dashboard-impl">
+		<ee:transform doc:name="Set Business Unit Filter" doc:id="dashboard-bu-filter">
+			<ee:variables>
+				<ee:set-variable variableName="businessUnitFilter">
+					<![CDATA[%dw 2.0
+output application/java
+---
+attributes.queryParams.business_unit default null]]>
+				</ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<db:select doc:name="Dashboard Metrics Query" doc:id="db-dashboard" config-ref="PostgreSQL_Database_Config">
+			<db:sql>
+				<![CDATA[
+WITH filtered_events AS (
+	SELECT *
+	FROM ecommerce_test.erp_sync_events
+	WHERE business_unit IN ('stemco', 'garlock-eu')
+		AND (CAST(:businessUnit AS VARCHAR) IS NULL OR business_unit = CAST(:businessUnit AS VARCHAR))
+),
+time_ranges AS (
+	SELECT 
+		NOW() - INTERVAL '24 hours' as last_24h,
+		NOW() - INTERVAL '7 days' as last_7d,
+		NOW() - INTERVAL '30 days' as last_30d
+),
+error_counts AS (
+	SELECT 
+		COUNT(*) FILTER (WHERE operation LIKE '%ERROR%' AND datetime >= (SELECT last_24h FROM time_ranges)) as errors_24h,
+		COUNT(*) FILTER (WHERE operation LIKE '%ERROR%' AND datetime >= (SELECT last_7d FROM time_ranges)) as errors_7d,
+		COUNT(*) FILTER (WHERE operation LIKE '%ERROR%' AND datetime >= (SELECT last_30d FROM time_ranges)) as errors_30d,
+		COUNT(*) FILTER (WHERE datetime >= (SELECT last_24h FROM time_ranges)) as total_24h,
+		COUNT(*) FILTER (WHERE datetime >= (SELECT last_7d FROM time_ranges)) as total_7d,
+		COUNT(*) FILTER (WHERE datetime >= (SELECT last_30d FROM time_ranges)) as total_30d
+	FROM filtered_events
+)
+SELECT 
+	json_build_object(
+		'errorCounts', (SELECT row_to_json(error_counts) FROM error_counts)
+	) as metrics
+			]]>
+			</db:sql>
+			<db:input-parameters>
+				<![CDATA[#[{
+	'businessUnit': vars.businessUnitFilter
+}]]]>
+			</db:input-parameters>
+		</db:select>
+		<ee:transform doc:name="Format Dashboard Response" doc:id="dashboard-transform">
+			<ee:message>
+				<ee:set-payload>
+					<![CDATA[%dw 2.0
+output application/json
+var rawMetrics = payload[0].metrics default '{}'
+var metrics = if (rawMetrics is String) read(rawMetrics, "application/json") else rawMetrics
+var errorCounts = metrics.errorCounts default {}
+---
+{
+	timestamp: now(),
+	metrics: {
+		last24Hours: {
+			totalEvents: errorCounts.total_24h default 0,
+			errorEvents: errorCounts.errors_24h default 0,
+			successRate: if ((errorCounts.total_24h default 0) > 0) 
+				round(((errorCounts.total_24h - errorCounts.errors_24h) / errorCounts.total_24h) * 100 * 100) / 100
+				else 100
+		},
+		last7Days: {
+			totalEvents: errorCounts.total_7d default 0,
+			errorEvents: errorCounts.errors_7d default 0,
+			successRate: if ((errorCounts.total_7d default 0) > 0) 
+				round(((errorCounts.total_7d - errorCounts.errors_7d) / errorCounts.total_7d) * 100 * 100) / 100
+				else 100
+		},
+		last30Days: {
+			totalEvents: errorCounts.total_30d default 0,
+			errorEvents: errorCounts.errors_30d default 0,
+			successRate: if ((errorCounts.total_30d default 0) > 0) 
+				round(((errorCounts.total_30d - errorCounts.errors_30d) / errorCounts.total_30d) * 100 * 100) / 100
+				else 100
+		}
+	},
+}]]>
+				</ee:set-payload>
+			</ee:message>
+		</ee:transform>
+	</sub-flow>
+
+	<!-- Recent Errors Implementation -->
+	<sub-flow name="recent-errors-impl-flow" doc:id="recent-errors-impl">
+		<db:select doc:name="Recent Errors Query" doc:id="db-recent-errors" config-ref="PostgreSQL_Database_Config">
+			<db:sql>
+				<![CDATA[
+SELECT 
+	id,
+	correlation_id,
+	sf_type,
+	sf_id,
+	external_id,
+	message,
+	operation,
+	flow_name,
+	business_unit,
+	datetime
+FROM ecommerce_test.erp_sync_events 
+WHERE operation LIKE '%ERROR%'
+ORDER BY datetime DESC 
+LIMIT 20
+			]]>
+			</db:sql>
+		</db:select>
+		<ee:transform doc:name="Format Recent Errors" doc:id="recent-errors-transform">
+			<ee:message>
+				<ee:set-payload>
+					<![CDATA[%dw 2.0
+output application/json
+---
+{
+	timestamp: now(),
+	count: sizeOf(payload),
+	errors: payload map {
+		id: $.id,
+		correlationId: $.correlation_id,
+		sfType: $.sf_type,
+		sfId: $.sf_id,
+		externalId: $.external_id,
+		message: $.message,
+		operation: $.operation,
+		flowName: $.flow_name,
+		businessUnit: $.business_unit,
+		timestamp: $.datetime
+	}
+}]]>
+				</ee:set-payload>
+			</ee:message>
+		</ee:transform>
+	</sub-flow>
+
+	<!-- Correlation Timeline Implementation -->
+	<sub-flow name="correlation-timeline-impl-flow" doc:id="timeline-impl">
+		<ee:transform doc:name="Parse Timeline Input" doc:id="timeline-parse">
+			<ee:variables>
+				<ee:set-variable variableName="correlationId">
+					<![CDATA[%dw 2.0
+output application/java
+---
+payload.correlationId default ""]]>
+				</ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<db:select doc:name="Timeline Query" doc:id="db-timeline" config-ref="PostgreSQL_Database_Config">
+			<db:sql>
+				<![CDATA[
+SELECT 
+	id,
+	correlation_id,
+	sf_type,
+	sf_id,
+	external_id,
+	message,
+	operation,
+	flow_name,
+	api_name,
+	datetime
+FROM ecommerce_test.erp_sync_events 
+WHERE correlation_id = :correlationId
+ORDER BY datetime ASC
+			]]>
+			</db:sql>
+			<db:input-parameters>
+				<![CDATA[#[{
+	correlationId: vars.correlationId
+}]]]>
+			</db:input-parameters>
+		</db:select>
+		<ee:transform doc:name="Format Timeline" doc:id="timeline-transform">
+			<ee:message>
+				<ee:set-payload>
+					<![CDATA[%dw 2.0
+output application/json
+---
+{
+	correlationId: vars.correlationId,
+	totalEvents: sizeOf(payload),
+	startTime: if (sizeOf(payload) > 0) payload[0].datetime else null,
+	endTime: if (sizeOf(payload) > 0) payload[-1].datetime else null,
+	hasErrors: (payload filter ($.operation contains "ERROR")) != [],
+	timeline: payload map {
+		id: $.id,
+		sfType: $.sf_type,
+		sfId: $.sf_id,
+		externalId: $.external_id,
+		message: $.message,
+		operation: $.operation,
+		flowName: $.flow_name,
+		apiName: $.api_name,
+		timestamp: $.datetime,
+		isError: $.operation contains "ERROR"
+	}
+}]]>
+				</ee:set-payload>
+			</ee:message>
+		</ee:transform>
+	</sub-flow>
+
+	<!-- Error Aggregation Implementation -->
+	<sub-flow name="error-aggregation-impl-flow" doc:id="error-agg-impl">
+		<db:select doc:name="Error Aggregation Query" doc:id="db-error-agg" config-ref="PostgreSQL_Database_Config">
+			<db:sql>
+				<![CDATA[
+SELECT 
+	SUBSTRING(message, 1, 200) as error_pattern,
+	COUNT(*) as occurrence_count,
+	MAX(datetime) as last_occurrence,
+	MIN(datetime) as first_occurrence,
+	array_agg(DISTINCT sf_type) as affected_types,
+	array_agg(DISTINCT flow_name) as affected_flows
+FROM ecommerce_test.erp_sync_events 
+WHERE operation LIKE '%ERROR%' 
+	AND datetime >= NOW() - INTERVAL '7 days'
+GROUP BY SUBSTRING(message, 1, 200)
+ORDER BY occurrence_count DESC
+LIMIT 50
+			]]>
+			</db:sql>
+		</db:select>
+		<ee:transform doc:name="Format Error Aggregation" doc:id="error-agg-transform">
+			<ee:message>
+				<ee:set-payload>
+					<![CDATA[%dw 2.0
+output application/json
+---
+{
+	timestamp: now(),
+	totalPatterns: sizeOf(payload),
+	aggregatedErrors: payload map {
+		errorPattern: $.error_pattern,
+		occurrenceCount: $.occurrence_count,
+		lastOccurrence: $.last_occurrence,
+		firstOccurrence: $.first_occurrence,
+		affectedTypes: $.affected_types default [],
+		affectedFlows: $.affected_flows default []
+	}
+}]]>
+				</ee:set-payload>
+			</ee:message>
+		</ee:transform>
+	</sub-flow>
+
+	<!-- Business Units Implementation -->
+	<sub-flow name="business-units-impl-flow" doc:id="bu-impl">
+		<db:select doc:name="Business Units Query" doc:id="db-bu" config-ref="PostgreSQL_Database_Config">
+			<db:sql>
+				<![CDATA[
+SELECT DISTINCT business_unit, COUNT(*) as event_count
+FROM ecommerce_test.erp_sync_events 
+WHERE business_unit IS NOT NULL
+GROUP BY business_unit
+ORDER BY event_count DESC
+			]]>
+			</db:sql>
+		</db:select>
+		<ee:transform doc:name="Format Business Units" doc:id="bu-transform">
+			<ee:message>
+				<ee:set-payload>
+					<![CDATA[%dw 2.0
+output application/json
+---
+{
+	businessUnits: payload map {
+		name: $.business_unit,
+		eventCount: $.event_count
+	}
+}]]>
+				</ee:set-payload>
+			</ee:message>
+		</ee:transform>
+	</sub-flow>
+
+	<!-- Flow Performance Implementation -->
+	<sub-flow name="flow-performance-impl-flow" doc:id="flow-perf-impl">
+		<db:select doc:name="Flow Performance Query" doc:id="db-flow-perf" config-ref="PostgreSQL_Database_Config">
+			<db:sql>
+				<![CDATA[
+SELECT 
+	flow_name,
+	COUNT(*) as total_executions,
+	COUNT(*) FILTER (WHERE operation LIKE '%ERROR%') as error_count,
+	COUNT(*) FILTER (WHERE operation LIKE '%SUCCESS%' OR operation LIKE '%INFO%') as success_count,
+	MAX(datetime) as last_execution
+FROM ecommerce_test.erp_sync_events 
+WHERE datetime >= NOW() - INTERVAL '7 days'
+	AND flow_name IS NOT NULL
+GROUP BY flow_name
+ORDER BY total_executions DESC
+LIMIT 20
+			]]>
+			</db:sql>
+		</db:select>
+		<ee:transform doc:name="Format Flow Performance" doc:id="flow-perf-transform">
+			<ee:message>
+				<ee:set-payload>
+					<![CDATA[%dw 2.0
+output application/json
+---
+{
+	timestamp: now(),
+	flows: payload map {
+		flowName: $.flow_name,
+		totalExecutions: $.total_executions,
+		errorCount: $.error_count,
+		successCount: $.success_count,
+		errorRate: if ($.total_executions > 0) round(($.error_count / $.total_executions) * 100 * 100) / 100 else 0,
+		lastExecution: $.last_execution
+	}
+}]]>
+				</ee:set-payload>
+			</ee:message>
+		</ee:transform>
+	</sub-flow>
+
+	<!-- Export Data Implementation -->
+	<sub-flow name="export-data-impl-flow" doc:id="export-impl">
+		<ee:transform doc:name="Parse Export Input" doc:id="export-parse">
+			<ee:variables>
+				<ee:set-variable variableName="exportFormat">
+					<![CDATA[%dw 2.0
+output application/java
+---
+payload.format default "json"]]>
+				</ee:set-variable>
+				<ee:set-variable variableName="searchId">
+					<![CDATA[%dw 2.0
+output application/java
+---
+payload.id default null]]>
+				</ee:set-variable>
+				<ee:set-variable variableName="sfType">
+					<![CDATA[%dw 2.0
+output application/java
+---
+payload.sfType default null]]>
+				</ee:set-variable>
+				<ee:set-variable variableName="startDate">
+					<![CDATA[%dw 2.0
+output application/java
+---
+payload.startDate default null]]>
+				</ee:set-variable>
+				<ee:set-variable variableName="endDate">
+					<![CDATA[%dw 2.0
+output application/java
+---
+payload.endDate default null]]>
+				</ee:set-variable>
+				<ee:set-variable variableName="businessUnit">
+					<![CDATA[%dw 2.0
+output application/java
+---
+payload.businessUnit default null]]>
+				</ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+		<db:select doc:name="Export Query" doc:id="db-export" config-ref="PostgreSQL_Database_Config">
+			<db:sql>
+				<![CDATA[
+SELECT 
+	id,
+	business_unit,
+	correlation_id,
+	sf_type,
+	sf_id,
+	external_id,
+	message,
+	operation,
+	api_name,
+	flow_name,
+	datetime
+FROM ecommerce_test.erp_sync_events 
+WHERE 
+	(:searchId IS NULL OR sf_id = :searchId OR external_id = :searchId OR correlation_id = :searchId)
+	AND (:sfType IS NULL OR :sfType = '' OR sf_type = :sfType)
+	AND (:businessUnit IS NULL OR :businessUnit = '' OR business_unit = :businessUnit)
+	AND (:startDate IS NULL OR datetime >= :startDate::timestamp)
+	AND (:endDate IS NULL OR datetime <= :endDate::timestamp)
+ORDER BY datetime DESC 
+LIMIT 1000
+			]]>
+			</db:sql>
+			<db:input-parameters>
+				<![CDATA[#[{
+	searchId: vars.searchId,
+	sfType: vars.sfType,
+	businessUnit: vars.businessUnit,
+	startDate: vars.startDate,
+	endDate: vars.endDate
+}]]]>
+			</db:input-parameters>
+		</db:select>
+		<choice doc:name="Format Output" doc:id="export-format-choice">
+			<when expression="#[vars.exportFormat == 'csv']">
+				<ee:transform doc:name="Format CSV" doc:id="export-csv">
+					<ee:message>
+						<ee:set-payload>
+							<![CDATA[%dw 2.0
+output application/csv header=true
+---
+payload map {
+	id: $.id,
+	business_unit: $.business_unit,
+	correlation_id: $.correlation_id,
+	sf_type: $.sf_type,
+	sf_id: $.sf_id,
+	external_id: $.external_id,
+	message: $.message,
+	operation: $.operation,
+	api_name: $.api_name,
+	flow_name: $.flow_name,
+	datetime: $.datetime
+}]]>
+						</ee:set-payload>
+					</ee:message>
+					<ee:variables>
+						<ee:set-variable variableName="outboundHeaders">
+							<![CDATA[#[{
+	"Access-Control-Allow-Origin": "*",
+	"Content-Type": "text/csv",
+	"Content-Disposition": "attachment; filename=erp_sync_export.csv"
+}]]]>
+						</ee:set-variable>
+					</ee:variables>
+				</ee:transform>
+			</when>
+			<otherwise>
+				<ee:transform doc:name="Format JSON" doc:id="export-json">
+					<ee:message>
+						<ee:set-payload>
+							<![CDATA[%dw 2.0
+output application/json
+---
+{
+	exportDate: now(),
+	recordCount: sizeOf(payload),
+	records: payload map {
+		id: $.id,
+		businessUnit: $.business_unit,
+		correlationId: $.correlation_id,
+		sfType: $.sf_type,
+		sfId: $.sf_id,
+		externalId: $.external_id,
+		message: $.message,
+		operation: $.operation,
+		apiName: $.api_name,
+		flowName: $.flow_name,
+		createdAt: $.datetime
+	}
+}]]>
+						</ee:set-payload>
+					</ee:message>
+				</ee:transform>
+			</otherwise>
+		</choice>
+	</sub-flow>
+</mule>

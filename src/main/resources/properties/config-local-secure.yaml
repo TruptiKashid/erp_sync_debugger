@@ -1,0 +1,8 @@
+# ERP Sync Debugger - Local Environment Secure Properties
+# Encrypted with Blowfish algorithm
+
+# Database password (encrypted)
+# Use Mule secure properties tool to encrypt:
+# mule-credential-vault-2.0.0.jar to encrypt values
+db:
+    password: "![Ia7iaiLcMvQLBwz6v2aDvg==]"

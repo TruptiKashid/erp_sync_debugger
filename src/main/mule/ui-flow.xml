@@ -1,0 +1,389 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+
+	<!-- ==========================================
+		 UI FLOW
+		 HTML Web Interface for ERP Sync Debugger
+		 ========================================== -->
+
+	<sub-flow name="serve-ui-impl-flow" doc:id="ui-impl-flow">
+		<set-variable value="#[attributes.queryParams.embedded default 'false']" 
+			doc:name="Set Embedded Mode" 
+			doc:id="set-embedded" 
+			variableName="embedded"/>
+		
+		<ee:transform doc:name="Generate HTML UI" doc:id="html-transform">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output text/plain
+---
+'<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ERP Sync Debugger</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { 
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            min-height: 100vh;
+            color: #e4e6eb;
+            padding: 20px;
+        }
+        .container { max-width: 1200px; margin: 0 auto; }
+        h1 { 
+            text-align: center; 
+            margin-bottom: 30px; 
+            color: #00d4ff;
+            font-size: 2rem;
+        }
+        .search-form {
+            background: rgba(255,255,255,0.05);
+            padding: 25px;
+            border-radius: 12px;
+            margin-bottom: 20px;
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+        .form-group { margin-bottom: 20px; }
+        label { 
+            display: block; 
+            margin-bottom: 8px; 
+            color: #00d4ff;
+            font-weight: 500;
+        }
+        input, select {
+            width: 100%;
+            padding: 12px 16px;
+            border: 2px solid rgba(255,255,255,0.1);
+            border-radius: 8px;
+            background: rgba(0,0,0,0.3);
+            color: #fff;
+            font-size: 16px;
+            transition: border-color 0.3s;
+        }
+        input:focus, select:focus {
+            outline: none;
+            border-color: #00d4ff;
+        }
+        input::placeholder { color: rgba(255,255,255,0.4); }
+        button {
+            background: linear-gradient(135deg, #00d4ff 0%, #0099cc 100%);
+            color: #000;
+            border: none;
+            padding: 14px 32px;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 16px;
+            font-weight: 600;
+            width: 100%;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 20px rgba(0,212,255,0.4);
+        }
+        .results {
+            background: rgba(255,255,255,0.05);
+            padding: 25px;
+            border-radius: 12px;
+            border: 1px solid rgba(255,255,255,0.1);
+            display: none;
+        }
+        .results.show { display: block; }
+        .summary-card {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin-bottom: 25px;
+        }
+        .stat {
+            background: rgba(0,0,0,0.3);
+            padding: 20px;
+            border-radius: 8px;
+            text-align: center;
+        }
+        .stat-value {
+            font-size: 2rem;
+            font-weight: bold;
+            color: #00d4ff;
+        }
+        .stat-label { color: rgba(255,255,255,0.7); margin-top: 5px; }
+        .stat.error .stat-value { color: #ff6b6b; }
+        .stat.success .stat-value { color: #51cf66; }
+        .section { margin-bottom: 25px; }
+        .section-title {
+            font-size: 1.2rem;
+            color: #00d4ff;
+            margin-bottom: 15px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+        }
+        .record-card {
+            background: rgba(0,0,0,0.3);
+            padding: 20px;
+            border-radius: 8px;
+            margin-bottom: 10px;
+        }
+        .record-field {
+            display: flex;
+            margin-bottom: 8px;
+        }
+        .field-label {
+            min-width: 140px;
+            color: rgba(255,255,255,0.6);
+        }
+        .field-value {
+            color: #fff;
+            word-break: break-all;
+        }
+        .field-value.error { color: #ff6b6b; }
+        .suggestion-card {
+            background: rgba(81, 207, 102, 0.1);
+            border: 1px solid rgba(81, 207, 102, 0.3);
+            padding: 20px;
+            border-radius: 8px;
+            margin-bottom: 10px;
+        }
+        .suggestion-card.error {
+            background: rgba(255, 107, 107, 0.1);
+            border-color: rgba(255, 107, 107, 0.3);
+        }
+        .code-block {
+            background: #0d1117;
+            padding: 15px;
+            border-radius: 6px;
+            font-family: Monaco, Consolas, monospace;
+            font-size: 13px;
+            overflow-x: auto;
+            margin-top: 10px;
+        }
+        .loading {
+            text-align: center;
+            padding: 40px;
+            display: none;
+        }
+        .loading.show { display: block; }
+        .spinner {
+            width: 40px;
+            height: 40px;
+            border: 3px solid rgba(255,255,255,0.1);
+            border-top-color: #00d4ff;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 15px;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .error-banner {
+            background: rgba(255, 107, 107, 0.1);
+            border: 1px solid rgba(255, 107, 107, 0.3);
+            padding: 20px;
+            border-radius: 8px;
+            color: #ff6b6b;
+            display: none;
+        }
+        .error-banner.show { display: block; }
+        .badge {
+            display: inline-block;
+            padding: 4px 10px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        .badge-error { background: rgba(255,107,107,0.2); color: #ff6b6b; }
+        .badge-info { background: rgba(0,212,255,0.2); color: #00d4ff; }
+        .badge-success { background: rgba(81,207,102,0.2); color: #51cf66; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>ERP Sync Event Debugger</h1>
+        
+        <div class="search-form">
+            <div class="form-group">
+                <label for="searchId">ID (Salesforce ID, External ID, or Correlation ID)</label>
+                <input type="text" id="searchId" placeholder="Enter ID to search...">
+            </div>
+            <div class="form-group">
+                <label for="sfType">Salesforce Type (Optional)</label>
+                <select id="sfType">
+                    <option value="">All Types</option>
+                    <option value="Product2">Product2</option>
+                    <option value="PricebookEntry">PricebookEntry</option>
+                    <option value="CommerceEntitlementProduct">CommerceEntitlementProduct</option>
+                    <option value="Account">Account</option>
+                    <option value="Contact">Contact</option>
+                    <option value="Order">Order</option>
+                    <option value="NetsuiteOrder">NetsuiteOrder</option>
+                    <option value="BuyerGroup">BuyerGroup</option>
+                    <option value="BuyerGroupMember">BuyerGroupMember</option>
+                    <option value="ProductCategory">ProductCategory</option>
+                </select>
+            </div>
+            <button onclick="searchEvents()">Search Sync Events</button>
+        </div>
+
+        <div class="loading" id="loading">
+            <div class="spinner"></div>
+            <p>Searching sync events...</p>
+        </div>
+
+        <div class="error-banner" id="errorBanner"></div>
+
+        <div class="results" id="results"></div>
+    </div>
+
+    <script>
+        async function searchEvents() {
+            const searchId = document.getElementById("searchId").value.trim();
+            const sfType = document.getElementById("sfType").value;
+            
+            if (!searchId) {
+                showError("Please enter an ID to search");
+                return;
+            }
+
+            const loading = document.getElementById("loading");
+            const results = document.getElementById("results");
+            const errorBanner = document.getElementById("errorBanner");
+
+            loading.classList.add("show");
+            results.classList.remove("show");
+            errorBanner.classList.remove("show");
+
+            try {
+                const response = await fetch("/api/debug", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ id: searchId, sf_type: sfType || null })
+                });
+
+                const data = await response.json();
+                loading.classList.remove("show");
+
+                if (!response.ok) {
+                    showError(data.message || "An error occurred");
+                    return;
+                }
+
+                renderResults(data);
+            } catch (error) {
+                loading.classList.remove("show");
+                showError("Failed to connect to the API: " + error.message);
+            }
+        }
+
+        function showError(message) {
+            const errorBanner = document.getElementById("errorBanner");
+            errorBanner.textContent = message;
+            errorBanner.classList.add("show");
+        }
+
+        function renderResults(data) {
+            const results = document.getElementById("results");
+            
+            let html = "<div class=\"summary-card\">" +
+                "<div class=\"stat\"><div class=\"stat-value\">" + data.summary.totalRecordsFound + "</div><div class=\"stat-label\">Total Records</div></div>" +
+                "<div class=\"stat " + (data.summary.errorRecordsFound > 0 ? "error" : "success") + "\"><div class=\"stat-value\">" + data.summary.errorRecordsFound + "</div><div class=\"stat-label\">Error Records</div></div>" +
+                "<div class=\"stat\"><div class=\"stat-value\">" + (data.summary.sfTypesFound ? data.summary.sfTypesFound.length : 0) + "</div><div class=\"stat-label\">SF Types Found</div></div>" +
+            "</div>";
+
+            if (data.latestRecord) {
+                html += "<div class=\"section\"><h3 class=\"section-title\">Latest Record</h3>" +
+                    "<div class=\"record-card\">" +
+                    "<div class=\"record-field\"><span class=\"field-label\">SF Type:</span><span class=\"field-value\"><span class=\"badge badge-info\">" + (data.latestRecord.sfType || "N/A") + "</span></span></div>" +
+                    "<div class=\"record-field\"><span class=\"field-label\">SF ID:</span><span class=\"field-value\">" + (data.latestRecord.sfId || "N/A") + "</span></div>" +
+                    "<div class=\"record-field\"><span class=\"field-label\">External ID:</span><span class=\"field-value\">" + (data.latestRecord.externalId || "N/A") + "</span></div>" +
+                    "<div class=\"record-field\"><span class=\"field-label\">Operation:</span><span class=\"field-value " + ((data.latestRecord.operation || "").includes("ERROR") ? "error" : "") + "\">" + (data.latestRecord.operation || "N/A") + "</span></div>" +
+                    "<div class=\"record-field\"><span class=\"field-label\">Message:</span><span class=\"field-value\">" + (data.latestRecord.message || "N/A") + "</span></div>" +
+                    "<div class=\"record-field\"><span class=\"field-label\">Flow Name:</span><span class=\"field-value\">" + (data.latestRecord.flowName || "N/A") + "</span></div>" +
+                    "<div class=\"record-field\"><span class=\"field-label\">Timestamp:</span><span class=\"field-value\">" + (data.latestRecord.timestamp || "N/A") + "</span></div>" +
+                    "</div></div>";
+            }
+
+            if (data.analysis && data.analysis.fixSuggestions && data.analysis.fixSuggestions.length > 0) {
+                html += "<div class=\"section\"><h3 class=\"section-title\">Fix Suggestions</h3>" +
+                    "<p style=\"margin-bottom: 15px; color: rgba(255,255,255,0.7);\">Can be fixed: <span class=\"badge " + (data.analysis.canBeFixed && data.analysis.canBeFixed.includes("YES") ? "badge-success" : "badge-info") + "\">" + data.analysis.canBeFixed + "</span></p>";
+                
+                data.analysis.fixSuggestions.forEach(function(suggestion) {
+                    html += "<div class=\"suggestion-card\">" +
+                        "<strong>SF Type: " + suggestion.sfType + "</strong>" +
+                        "<div class=\"code-block\">File: stemco-erpsync-prc-env/src/main/mule/" + suggestion.location.file + "\nFlow: " + suggestion.location.flow + "\n" + suggestion.location.description + "</div>";
+                    
+                    if (suggestion.relatedErrors && suggestion.relatedErrors.length > 0) {
+                        html += "<div style=\"margin-top: 15px;\"><strong style=\"color: #ff6b6b;\">Related Errors (" + suggestion.relatedErrors.length + "):</strong>";
+                        suggestion.relatedErrors.forEach(function(err) {
+                            html += "<div class=\"code-block\" style=\"margin-top: 8px; border-left: 3px solid #ff6b6b;\">" + err.message + "\nOperation: " + err.operation + " | Flow: " + err.flowName + "</div>";
+                        });
+                        html += "</div>";
+                    }
+                    html += "</div>";
+                });
+                html += "</div>";
+            }
+
+            if (data.analysis && data.analysis.matchedErrorPatterns && data.analysis.matchedErrorPatterns.length > 0) {
+                html += "<div class=\"section\"><h3 class=\"section-title\">Error Pattern Analysis</h3>";
+                data.analysis.matchedErrorPatterns.forEach(function(pattern) {
+                    html += "<div class=\"suggestion-card error\">" +
+                        "<strong>Pattern: " + pattern.pattern + "</strong>" +
+                        "<div style=\"margin-top: 10px;\">" +
+                        "<div><strong>Cause:</strong> " + pattern.suggestion.cause + "</div>" +
+                        "<div style=\"margin-top: 8px;\"><strong>Fix:</strong> " + pattern.suggestion.fix + "</div>" +
+                        "<div style=\"margin-top: 8px;\"><strong>Where:</strong> " + pattern.suggestion.file + "</div>" +
+                        "</div></div>";
+                });
+                html += "</div>";
+            }
+
+            if (data.allRecords && data.allRecords.length > 0) {
+                html += "<div class=\"section\"><h3 class=\"section-title\">All Records (" + data.allRecords.length + ")</h3><div style=\"max-height: 400px; overflow-y: auto;\">";
+                data.allRecords.forEach(function(record) {
+                    html += "<div class=\"record-card\" style=\"border-left: 3px solid " + ((record.operation || "").includes("ERROR") ? "#ff6b6b" : "#00d4ff") + ";\">" +
+                        "<div style=\"display: flex; justify-content: space-between; margin-bottom: 10px;\">" +
+                        "<span class=\"badge badge-info\">" + (record.sfType || "Unknown") + "</span>" +
+                        "<span style=\"color: rgba(255,255,255,0.5); font-size: 12px;\">" + record.timestamp + "</span>" +
+                        "</div>" +
+                        "<div style=\"font-size: 14px; color: rgba(255,255,255,0.8);\">" + (record.message || "No message") + "</div>" +
+                        "<div style=\"font-size: 12px; color: rgba(255,255,255,0.5); margin-top: 5px;\">ID: " + (record.sfId || record.externalId || record.correlationId) + " | Op: " + (record.operation || "N/A") + "</div>" +
+                        "</div>";
+                });
+                html += "</div></div>";
+            }
+
+            html += "<div class=\"section\"><h3 class=\"section-title\">Project Reference</h3>" +
+                "<div class=\"code-block\">Project: " + (data.projectInfo ? data.projectInfo.project : "stemco-erpsync-prc-env") + "\n" +
+                "Base Path: " + (data.projectInfo ? data.projectInfo.basePath : "src/main/mule/") + "\n\n" +
+                "Key Files:\n" + (data.projectInfo && data.projectInfo.keyFiles ? data.projectInfo.keyFiles.map(function(f) { return "  - " + f; }).join("\n") : "") + "\n\n" +
+                "DWL Path: " + (data.projectInfo ? data.projectInfo.dwlPath : "src/main/resources/dwl/") + "</div></div>";
+
+            results.innerHTML = html;
+            results.classList.add("show");
+        }
+
+        document.getElementById("searchId").addEventListener("keypress", function(e) {
+            if (e.key === "Enter") searchEvents();
+        });
+    </script>
+</body>
+</html>']]></ee:set-payload>
+			</ee:message>
+			<ee:variables>
+				<ee:set-variable variableName="outboundHeaders"><![CDATA[%dw 2.0
+output application/java
+---
+{
+	"Content-Type": "text/html"
+}]]></ee:set-variable>
+			</ee:variables>
+		</ee:transform>
+	</sub-flow>
+
+</mule>

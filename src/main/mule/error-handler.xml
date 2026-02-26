@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+	xmlns="http://www.mulesoft.org/schema/mule/core"
+	xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="
+		http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+		http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd">
+
+	<!-- ==========================================
+		 GLOBAL ERROR HANDLER
+		 Centralized error handling for the application
+		 ========================================== -->
+
+	<error-handler name="global-error-handler" doc:id="global-err-handler">
+		
+		<!-- Bad Request Errors -->
+		<on-error-propagate type="MULE:EXPRESSION, VALIDATION:INVALID_BOOLEAN, EXPRESSION" 
+			enableNotifications="true" logException="true">
+			<logger level="ERROR" doc:name="Log Bad Request" 
+				message="Bad Request Error: #[error.description]"/>
+			<ee:transform doc:name="Bad Request Response" doc:id="bad-request-err">
+				<ee:message>
+					<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+	error: "BAD_REQUEST",
+	message: "Invalid request format or expression error",
+	details: error.description default "Unknown error",
+	timestamp: now()
+}]]></ee:set-payload>
+				</ee:message>
+				<ee:variables>
+					<ee:set-variable variableName="httpStatus"><![CDATA[400]]></ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+		</on-error-propagate>
+
+		<!-- Database Connectivity Errors -->
+		<on-error-propagate type="DB:CONNECTIVITY" enableNotifications="true" logException="true">
+			<logger level="ERROR" doc:name="Log DB Connection Error" 
+				message="Database connectivity error: #[error.description]"/>
+			<ee:transform doc:name="DB Connection Error Response" doc:id="db-conn-err">
+				<ee:message>
+					<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+	error: "DATABASE_UNAVAILABLE",
+	message: "Unable to connect to the database",
+	details: error.description default "Connection failed",
+	timestamp: now()
+}]]></ee:set-payload>
+				</ee:message>
+				<ee:variables>
+					<ee:set-variable variableName="httpStatus"><![CDATA[503]]></ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+		</on-error-propagate>
+
+		<!-- Database Query Errors -->
+		<on-error-propagate type="DB:QUERY_EXECUTION, DB:BAD_SQL_SYNTAX" 
+			enableNotifications="true" logException="true">
+			<logger level="ERROR" doc:name="Log DB Query Error" 
+				message="Database query error: #[error.description]"/>
+			<ee:transform doc:name="DB Query Error Response" doc:id="db-query-err">
+				<ee:message>
+					<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+	error: "DATABASE_ERROR",
+	message: "Error executing database query",
+	details: error.description default "Query execution failed",
+	timestamp: now()
+}]]></ee:set-payload>
+				</ee:message>
+				<ee:variables>
+					<ee:set-variable variableName="httpStatus"><![CDATA[500]]></ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+		</on-error-propagate>
+
+		<!-- HTTP Timeout Errors -->
+		<on-error-propagate type="HTTP:TIMEOUT" enableNotifications="true" logException="true">
+			<logger level="ERROR" doc:name="Log Timeout Error" 
+				message="HTTP Timeout error: #[error.description]"/>
+			<ee:transform doc:name="Timeout Error Response" doc:id="timeout-err">
+				<ee:message>
+					<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+	error: "TIMEOUT",
+	message: "Request timed out",
+	details: error.description default "The operation took too long",
+	timestamp: now()
+}]]></ee:set-payload>
+				</ee:message>
+				<ee:variables>
+					<ee:set-variable variableName="httpStatus"><![CDATA[504]]></ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+		</on-error-propagate>
+
+		<!-- Routing Errors (No matching route) -->
+		<on-error-propagate type="MULE:ROUTING" enableNotifications="true" logException="true">
+			<logger level="WARN" doc:name="Log Routing Error" 
+				message="Routing error - no matching route: #[error.description]"/>
+			<ee:transform doc:name="Route Not Found Response" doc:id="routing-err">
+				<ee:message>
+					<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+	error: "NOT_FOUND",
+	message: "The requested resource was not found",
+	path: attributes.requestPath default "unknown",
+	availableEndpoints: [
+		"POST /api/debug - Debug sync events",
+		"GET /api/health - Health check",
+		"GET /api/ui - Web interface"
+	],
+	timestamp: now()
+}]]></ee:set-payload>
+				</ee:message>
+				<ee:variables>
+					<ee:set-variable variableName="httpStatus"><![CDATA[404]]></ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+		</on-error-propagate>
+
+		<!-- Catch-all for any other errors -->
+		<on-error-propagate type="ANY" enableNotifications="true" logException="true">
+			<logger level="ERROR" doc:name="Log Unexpected Error" 
+				message="Unexpected error: #[error.errorType.identifier] - #[error.description]"/>
+			<ee:transform doc:name="Generic Error Response" doc:id="generic-err">
+				<ee:message>
+					<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+{
+	error: error.errorType.identifier default "INTERNAL_ERROR",
+	message: "An unexpected error occurred",
+	details: error.description default "Unknown error",
+	timestamp: now()
+}]]></ee:set-payload>
+				</ee:message>
+				<ee:variables>
+					<ee:set-variable variableName="httpStatus"><![CDATA[500]]></ee:set-variable>
+				</ee:variables>
+			</ee:transform>
+		</on-error-propagate>
+
+	</error-handler>
+
+</mule>

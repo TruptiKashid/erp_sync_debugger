@@ -1,0 +1,6 @@
+# ERP Sync Debugger - Development Environment Secure Properties
+# Encrypted with Blowfish algorithm
+
+# Database password (encrypted)
+db:
+  password: "![your_encrypted_password_here]"

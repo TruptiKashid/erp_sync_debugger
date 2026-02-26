@@ -1,0 +1,14 @@
+http:
+    port: "8081"
+
+# PostgreSQL Database Configuration (ecommerce_dev schema)
+db:
+    host: "localhost"
+    port: "15432"
+    database: "EnpIntegrations"
+    schema: "ecommerce_test"
+    user: "enp_integrations"
+
+# Logging
+logging:
+    level: "DEBUG"
